@@ -8,6 +8,7 @@ public struct DetailView: View {
     @State private var newPersonName: String = ""
     @State private var newLinkTitle: String = ""
     @State private var newLinkURL: String = ""
+    @State private var showDueDateCalendar = false
 
     public init(item: Binding<PriorityItem>, knownAssignees: [String] = [], onClose: @escaping () -> Void) {
         self._item = item
@@ -156,10 +157,14 @@ public struct DetailView: View {
 
             if let dueDate = item.dueDate {
                 HStack(spacing: 10) {
+                    #if os(macOS)
+                    macDueDateField(dueDate)
+                    #else
                     DatePicker("Due date", selection: dueDateBinding, displayedComponents: .date)
                         .labelsHidden()
                         .datePickerStyle(.compact)
                         .colorScheme(.dark)
+                    #endif
 
                     if let status = item.dueStatus(), !item.isClosed {
                         DueDateChipView(status: status, dueDate: dueDate)
@@ -193,6 +198,47 @@ public struct DetailView: View {
             }
         }
     }
+
+    #if os(macOS)
+    /// The Mac's compact DatePicker only opens its calendar when you click
+    /// the date text itself, so on macOS the whole field is a button that
+    /// opens a calendar popover instead. Picking a day closes it.
+    private func macDueDateField(_ dueDate: Date) -> some View {
+        Button {
+            showDueDateCalendar.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "calendar")
+                    .foregroundStyle(LinearGradient.mpAccent)
+                Text(dueDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()))
+                    .foregroundColor(.mpTextPrimary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.mpTextTertiary)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.mpSurface))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(showDueDateCalendar ? Color.mpElectricBlue.opacity(0.7) : Color.mpBorder, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Choose due date")
+        .popover(isPresented: $showDueDateCalendar, arrowEdge: .bottom) {
+            DatePicker("Due date", selection: dueDateBinding, displayedComponents: .date)
+                .labelsHidden()
+                .datePickerStyle(.graphical)
+                .padding(12)
+                .onChange(of: item.dueDate) { _ in
+                    showDueDateCalendar = false
+                }
+        }
+    }
+    #endif
 
     private var assigneesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
