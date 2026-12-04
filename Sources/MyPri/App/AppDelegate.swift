@@ -15,11 +15,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var detailWindowSubscriptions: [UUID: AnyCancellable] = [:]
 
     private let dockSideKey = "MyPri.dockSide"
+    private let keepOnTopKey = "MyPri.keepOnTop"
+    private var pinButton: NSButton?
 
     private var dockSide: DockSide {
         get { DockSide(rawValue: UserDefaults.standard.string(forKey: dockSideKey) ?? "") ?? .right }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: dockSideKey) }
     }
+
+    /// Whether MyPri's windows float above other apps. On by default, which
+    /// is how the app always behaved before this was a setting.
+    private var keepOnTop: Bool {
+        get { UserDefaults.standard.object(forKey: keepOnTopKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: keepOnTopKey) }
+    }
+
+    private var windowLevel: NSWindow.Level { keepOnTop ? .floating : .normal }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenuBar()
@@ -83,9 +94,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isRestorable = false
         window.minSize = NSSize(width: 240, height: 300)
         window.backgroundColor = NSColor(Color.mpBackground)
-        window.level = .floating
+        window.level = windowLevel
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.setFrame(initialFrame, display: true)
+        addPinButton(to: window)
 
         let content = MainListView(store: store) { [weak self] id in
             self?.openDetailWindow(for: id)
@@ -109,6 +121,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindow.setFrame(frame(on: screen, side: dockSide, widthFraction: 0.20), display: true, animate: true)
     }
 
+    // MARK: - Keep on top
+
+    func setKeepOnTop(_ on: Bool) {
+        keepOnTop = on
+        let level = windowLevel
+        mainWindow?.level = level
+        detailWindows.values.forEach { $0.level = level }
+        updatePinButton()
+        if !on {
+            // Step back so the app you were using comes forward right away.
+            NSApp.deactivate()
+        }
+    }
+
+    /// Pin toggle at the right end of the main window's title bar.
+    private func addPinButton(to window: NSWindow) {
+        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 28, height: 22))
+        button.bezelStyle = .regularSquare
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.target = self
+        button.action = #selector(toggleKeepOnTopAction)
+        pinButton = button
+        updatePinButton()
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 34, height: 22))
+        button.frame.origin = NSPoint(x: 0, y: 0)
+        container.addSubview(button)
+
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = container
+        accessory.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(accessory)
+    }
+
+    private func updatePinButton() {
+        guard let button = pinButton else { return }
+        let name = keepOnTop ? "pin.fill" : "pin.slash"
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        button.image = NSImage(systemSymbolName: name, accessibilityDescription: "Keep on Top")?
+            .withSymbolConfiguration(config)
+        button.contentTintColor = keepOnTop ? NSColor(Color.mpElectricBlue) : .secondaryLabelColor
+        button.toolTip = keepOnTop
+            ? "Keeping MyPri on top of other windows. Click to let it go behind them. (⌥⌘T)"
+            : "MyPri can go behind other windows. Click to keep it on top. (⌥⌘T)"
+    }
+
     // MARK: - Detail windows
 
     func openDetailWindow(for id: UUID) {
@@ -129,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.backgroundColor = NSColor(Color.mpBackground)
-        window.level = .floating
+        window.level = windowLevel
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         if let mainFrame = mainWindow?.frame {
@@ -205,6 +264,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dockLeft = NSMenuItem(title: "Dock Left", action: #selector(dockLeftAction), keyEquivalent: "")
         let dockRight = NSMenuItem(title: "Dock Right", action: #selector(dockRightAction), keyEquivalent: "")
         let resetItem = NSMenuItem(title: "Reset Size & Position", action: #selector(resetSizeAndPositionAction), keyEquivalent: "")
+        let keepOnTopItem = NSMenuItem(title: "Keep on Top", action: #selector(toggleKeepOnTopAction), keyEquivalent: "t")
+        keepOnTopItem.keyEquivalentModifierMask = [.command, .option]
+        keepOnTopItem.target = self
+        windowMenu.addItem(keepOnTopItem)
+        windowMenu.addItem(.separator())
         [dockLeft, dockRight, resetItem].forEach { $0.target = self; windowMenu.addItem($0) }
         windowMenuItem.submenu = windowMenu
         NSApp.windowsMenu = windowMenu
@@ -223,6 +287,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func dockLeftAction() { dock(to: .left) }
     @objc private func dockRightAction() { dock(to: .right) }
     @objc private func resetSizeAndPositionAction() { resetSizeAndPosition() }
+    @objc private func toggleKeepOnTopAction() { setKeepOnTop(!keepOnTop) }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleKeepOnTopAction) {
+            menuItem.state = keepOnTop ? .on : .off
+        }
+        return true
+    }
 }
 
 extension AppDelegate: NSWindowDelegate {
