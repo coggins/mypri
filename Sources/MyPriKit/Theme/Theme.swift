@@ -23,6 +23,11 @@ public extension Color {
     static let mpElectricPurple = Color(hex: "B15CFF")
     static let mpSlate = Color(hex: "6E7180")
 
+    // Due-date urgency
+    static let mpDueSoon = Color(hex: "FFC53D")
+    static let mpDueTomorrow = Color(hex: "FF8A3D")
+    static let mpDueNow = Color(hex: "FF4D5E")
+
     // Text
     static let mpTextPrimary = Color.white.opacity(0.94)
     static let mpTextSecondary = Color.white.opacity(0.56)

@@ -31,6 +31,11 @@ public struct PriorityItem: Codable, Identifiable, Hashable, Sendable {
     /// new tier. Drives drag-to-reorder in `MainListView`.
     public var order: Double
 
+    /// Optional due date. Only the calendar day matters; it's stored at
+    /// local noon (see `PriorityItem.normalizedDueDate`) so the day doesn't
+    /// shift when the file is opened on a device in a nearby time zone.
+    public var dueDate: Date?
+
     public init(
         id: UUID = UUID(),
         title: String = "New Priority",
@@ -42,7 +47,8 @@ public struct PriorityItem: Codable, Identifiable, Hashable, Sendable {
         updatedAt: Date = Date(),
         deletedAt: Date? = nil,
         closedAt: Date? = nil,
-        order: Double = Date().timeIntervalSinceReferenceDate
+        order: Double = Date().timeIntervalSinceReferenceDate,
+        dueDate: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -55,6 +61,7 @@ public struct PriorityItem: Codable, Identifiable, Hashable, Sendable {
         self.deletedAt = deletedAt
         self.closedAt = closedAt
         self.order = order
+        self.dueDate = dueDate
     }
 
     public var isDeleted: Bool {
@@ -82,5 +89,11 @@ public struct PriorityItem: Codable, Identifiable, Hashable, Sendable {
         deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
         closedAt = try container.decodeIfPresent(Date.self, forKey: .closedAt)
         order = try container.decodeIfPresent(Double.self, forKey: .order) ?? createdAt.timeIntervalSinceReferenceDate
+        dueDate = try container.decodeIfPresent(Date.self, forKey: .dueDate)
+    }
+
+    /// Moves any time on `date`'s calendar day to local noon.
+    public static func normalizedDueDate(_ date: Date, calendar: Calendar = .current) -> Date {
+        calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
     }
 }

@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenuBar()
         createMainWindow()
+        DueDateNotifier.shared.attach(to: store)
         NSApp.activate(ignoringOtherApps: true)
     }
 

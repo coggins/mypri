@@ -33,8 +33,10 @@ final class DriveConnector: ObservableObject {
 
     private func attach(url: URL) {
         let io = DriveFileIO(url: url)
-        store = PriorityStore(io: io)
+        let newStore = PriorityStore(io: io)
+        store = newStore
         fileName = url.lastPathComponent
+        DueDateNotifier.shared.attach(to: newStore)
     }
 
     private func refreshBookmark(for url: URL) {
@@ -62,5 +64,6 @@ final class DriveConnector: ObservableObject {
         UserDefaults.standard.removeObject(forKey: bookmarkKey)
         store = nil
         fileName = nil
+        DueDateNotifier.shared.detach()
     }
 }

@@ -24,6 +24,16 @@ public struct ItemRowView: View {
         self.onToggleClosed = onToggleClosed
     }
 
+    /// Only open items get a due-date warning; a closed item is done.
+    private var dueStatus: DueStatus? {
+        item.isClosed ? nil : item.dueStatus()
+    }
+
+    private var attentionColor: Color? {
+        guard let dueStatus, dueStatus.needsAttention else { return nil }
+        return dueStatus.color
+    }
+
     private var trimmedNotes: String {
         item.notes.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -31,7 +41,7 @@ public struct ItemRowView: View {
     public var body: some View {
         HStack(alignment: .top, spacing: 0) {
             RoundedRectangle(cornerRadius: 3)
-                .fill(LinearGradient.mpAccent)
+                .fill(attentionColor.map { AnyShapeStyle($0) } ?? AnyShapeStyle(LinearGradient.mpAccent))
                 .frame(width: 4)
                 .padding(.vertical, 8)
                 .padding(.leading, 8)
@@ -45,6 +55,15 @@ public struct ItemRowView: View {
                         .lineLimit(2)
                 }
                 .padding(.trailing, 56)
+
+                if let dueDate = item.dueDate {
+                    if let dueStatus {
+                        DueDateChipView(status: dueStatus, dueDate: dueDate)
+                    } else {
+                        // Closed: keep the date for reference, without urgency.
+                        DueDateChipView(status: .upcoming(days: 0), dueDate: dueDate)
+                    }
+                }
 
                 if !item.assignees.isEmpty {
                     FlowLayout(spacing: 6) {
@@ -82,7 +101,7 @@ public struct ItemRowView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.mpBorder, lineWidth: 1)
+                .stroke(attentionColor?.opacity(0.55) ?? Color.mpBorder, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .opacity(item.isClosed ? 0.6 : 1)

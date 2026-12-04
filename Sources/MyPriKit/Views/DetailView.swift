@@ -44,6 +44,7 @@ public struct DetailView: View {
                     titleSection
                     statusSection
                     prioritySection
+                    dueDateSection
                     assigneesSection
                     notesSection
                     linksSection
@@ -136,6 +137,59 @@ public struct DetailView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+    }
+
+    /// Binding that keeps the stored due date pinned to local noon whatever
+    /// time the picker hands back (see `PriorityItem.normalizedDueDate`).
+    private var dueDateBinding: Binding<Date> {
+        Binding(
+            get: { item.dueDate ?? PriorityItem.normalizedDueDate(Date()) },
+            set: { item.dueDate = PriorityItem.normalizedDueDate($0) }
+        )
+    }
+
+    private var dueDateSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel("Due Date")
+
+            if let dueDate = item.dueDate {
+                HStack(spacing: 10) {
+                    DatePicker("Due date", selection: dueDateBinding, displayedComponents: .date)
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                        .colorScheme(.dark)
+
+                    if let status = item.dueStatus(), !item.isClosed {
+                        DueDateChipView(status: status, dueDate: dueDate)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        item.dueDate = nil
+                    } label: {
+                        Label("Remove", systemImage: "xmark.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.mpTextSecondary)
+                }
+
+                Text("Reminders at 9 AM: 3 days before, the day before, and the day it's due.")
+                    .font(.system(size: 10))
+                    .foregroundColor(.mpTextTertiary)
+            } else {
+                Button {
+                    let oneWeekOut = Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date()
+                    item.dueDate = PriorityItem.normalizedDueDate(oneWeekOut)
+                } label: {
+                    Label("Add due date", systemImage: "calendar.badge.plus")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(LinearGradient.mpAccent)
             }
         }
     }
