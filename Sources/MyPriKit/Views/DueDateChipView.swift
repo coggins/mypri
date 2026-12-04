@@ -1,8 +1,8 @@
 import SwiftUI
 
 public extension DueStatus {
-    /// Neutral when far off, amber within 3 days, orange for tomorrow,
-    /// red for today and overdue.
+    /// Neutral when far off, amber within 3 days, red-orange for tomorrow,
+    /// deeper red for today and overdue.
     var color: Color {
         switch self {
         case .upcoming: return .mpTextSecondary

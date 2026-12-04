@@ -25,7 +25,7 @@ public extension Color {
 
     // Due-date urgency
     static let mpDueSoon = Color(hex: "FFC53D")
-    static let mpDueTomorrow = Color(hex: "FF8A3D")
+    static let mpDueTomorrow = Color(hex: "FF5A47")
     static let mpDueNow = Color(hex: "FF4D5E")
 
     // Text
