@@ -34,6 +34,16 @@ public struct ItemRowView: View {
         return dueStatus.color
     }
 
+    /// Due tomorrow, today or overdue: animate the row's edge. Faster on
+    /// the day itself and once it's past due.
+    private var glowPeriod: Double? {
+        switch dueStatus {
+        case .tomorrow: return 3.5
+        case .today, .overdue: return 2.2
+        default: return nil
+        }
+    }
+
     private var trimmedNotes: String {
         item.notes.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -104,6 +114,11 @@ public struct ItemRowView: View {
                 .stroke(attentionColor?.opacity(0.55) ?? Color.mpBorder, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            if let glowPeriod, let attentionColor {
+                UrgentGlowBorder(color: attentionColor, period: glowPeriod)
+            }
+        }
         .opacity(item.isClosed ? 0.6 : 1)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
