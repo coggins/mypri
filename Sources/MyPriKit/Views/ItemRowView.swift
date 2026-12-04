@@ -119,6 +119,7 @@ public struct ItemRowView: View {
                 UrgentGlowBorder(color: attentionColor, period: glowPeriod)
             }
         }
+        .launchPulse()
         .opacity(item.isClosed ? 0.6 : 1)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
