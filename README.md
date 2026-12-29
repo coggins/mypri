@@ -29,8 +29,25 @@ open dist/MyPri.app
 ```
 
 This compiles the Swift package in release mode, assembles `dist/MyPri.app`
-with the icon and Info.plist, and ad-hoc code-signs it. Drag `dist/MyPri.app`
-to `/Applications` to install it permanently.
+with the icon and Info.plist, and signs it. Drag `dist/MyPri.app` to
+`/Applications` to install it permanently.
+
+It signs with your "Developer ID Application" certificate if there is one in
+the keychain, and ad-hoc otherwise. To also have Apple notarize the app, so it
+opens on any Mac without a warning, save your login once:
+
+```bash
+xcrun notarytool store-credentials MyPri --team-id YOUR_TEAM_ID
+```
+
+Press Return at the first prompt to skip the API key, then enter your Apple
+Account email and an app-specific password from account.apple.com. Then build:
+
+```bash
+Scripts/build_app.sh --notarize
+```
+
+That also writes `dist/MyPri.zip`, ready to copy to another Mac.
 
 For quick iteration while developing:
 
