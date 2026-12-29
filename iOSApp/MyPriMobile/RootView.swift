@@ -4,6 +4,7 @@ import MyPriKit
 struct RootView: View {
     @ObservedObject var store: PriorityStore
     var fileName: String?
+    var onBecomeActive: () async -> Void
     var onDisconnect: () -> Void
 
     @State private var path: [UUID] = []
@@ -46,12 +47,14 @@ struct RootView: View {
         }
         .tint(Color.mpElectricBlue)
         .preferredColorScheme(.dark)
-        .onChange(of: scenePhase) { newPhase in
+        .onChange(of: scenePhase) { _, newPhase in
             // Pull in any changes the Mac app made while we were in the
             // background — the file is shared via Google Drive, so there's
-            // no push notification when it changes elsewhere.
+            // no push notification when it changes elsewhere. Also moves in
+            // anything Siri saved while the file wasn't reachable.
             if newPhase == .active {
                 store.refresh()
+                Task { await onBecomeActive() }
             }
         }
     }

@@ -10,6 +10,8 @@ struct MyPriMobileApp: App {
             Group {
                 if let store = connector.store {
                     RootView(store: store, fileName: connector.fileName) {
+                        await connector.syncPendingItems()
+                    } onDisconnect: {
                         connector.disconnect()
                     }
                 } else {

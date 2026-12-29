@@ -1,5 +1,24 @@
+import Combine
 import Foundation
 import MyPriKit
+
+/// The saved link to the user's chosen data file. Separate from
+/// `DriveConnector` so Siri can reach the file without any UI running.
+enum DriveBookmark {
+    static let key = "MyPri.driveBookmark"
+
+    static func resolve() -> (url: URL, isStale: Bool)? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        var isStale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: data,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ) else { return nil }
+        return (url, isStale)
+    }
+}
 
 /// Owns the connection to the shared priorities file: resolves a persisted
 /// security-scoped bookmark at launch, and lets the user (re)connect to a
@@ -9,21 +28,21 @@ final class DriveConnector: ObservableObject {
     @Published private(set) var store: PriorityStore?
     @Published private(set) var fileName: String?
 
-    private let bookmarkKey = "MyPri.driveBookmark"
+    private var itemsAddedObserver: AnyCancellable?
 
     init() {
         resolveExistingBookmark()
+        // Siri runs inside this app, so show its items right away even if
+        // the list is already open.
+        itemsAddedObserver = NotificationCenter.default
+            .publisher(for: SharedFileFlush.didAddItems)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.store?.refresh() }
+            }
     }
 
     private func resolveExistingBookmark() {
-        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return }
-        var isStale = false
-        guard let url = try? URL(
-            resolvingBookmarkData: data,
-            options: [],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) else { return }
+        guard let (url, isStale) = DriveBookmark.resolve() else { return }
 
         attach(url: url)
         if isStale {
@@ -37,13 +56,20 @@ final class DriveConnector: ObservableObject {
         store = newStore
         fileName = url.lastPathComponent
         DueDateNotifier.shared.attach(to: newStore)
+        Task { await syncPendingItems() }
+    }
+
+    /// Brings in anything added through Siri, plus changes made on the Mac.
+    func syncPendingItems() async {
+        _ = await SharedFileFlush.run(timeout: 10)
+        store?.refresh()
     }
 
     private func refreshBookmark(for url: URL) {
         guard url.startAccessingSecurityScopedResource() else { return }
         defer { url.stopAccessingSecurityScopedResource() }
         if let data = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-            UserDefaults.standard.set(data, forKey: bookmarkKey)
+            UserDefaults.standard.set(data, forKey: DriveBookmark.key)
         }
     }
 
@@ -56,12 +82,12 @@ final class DriveConnector: ObservableObject {
         guard let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) else {
             return
         }
-        UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
+        UserDefaults.standard.set(bookmark, forKey: DriveBookmark.key)
         attach(url: url)
     }
 
     func disconnect() {
-        UserDefaults.standard.removeObject(forKey: bookmarkKey)
+        UserDefaults.standard.removeObject(forKey: DriveBookmark.key)
         store = nil
         fileName = nil
         DueDateNotifier.shared.detach()

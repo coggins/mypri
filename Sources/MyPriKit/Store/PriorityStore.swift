@@ -8,6 +8,10 @@ import SwiftUI
 public final class PriorityStore: ObservableObject {
     @Published public var items: [PriorityItem] = []
 
+    /// Held for a whole read-merge-write of the data file, so a save here
+    /// and a `PendingItemInbox` flush can't overwrite each other's changes.
+    static let fileLock = NSLock()
+
     private var io: PriorityStoreIO
     private var saveWorkItem: DispatchWorkItem?
 
@@ -70,6 +74,9 @@ public final class PriorityStore: ObservableObject {
     /// this, two devices editing around the same time would just overwrite
     /// each other's whole-file snapshot, silently dropping data.
     public func saveNow() {
+        Self.fileLock.lock()
+        defer { Self.fileLock.unlock() }
+
         let merged: [PriorityItem]
         if let onDiskData = io.read(), let onDisk = Self.decode(onDiskData) {
             merged = Self.merge(local: items, remote: onDisk)
@@ -104,7 +111,7 @@ public final class PriorityStore: ObservableObject {
         return Array(byId.values)
     }
 
-    private static func decode(_ data: Data) -> [PriorityItem]? {
+    public static func decode(_ data: Data) -> [PriorityItem]? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         do {
@@ -115,7 +122,7 @@ public final class PriorityStore: ObservableObject {
         }
     }
 
-    private static func encode(_ items: [PriorityItem]) -> Data? {
+    static func encode(_ items: [PriorityItem]) -> Data? {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

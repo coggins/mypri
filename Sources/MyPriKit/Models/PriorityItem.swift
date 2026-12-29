@@ -96,4 +96,29 @@ public struct PriorityItem: Codable, Identifiable, Hashable, Sendable {
     public static func normalizedDueDate(_ date: Date, calendar: Calendar = .current) -> Date {
         calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
     }
+
+    /// The due date for a spoken date such as "Friday" or "March 3". Any time
+    /// of day is dropped, and a date without a year means the next one.
+    /// Returns nil if there's no day to work from.
+    public static func dueDate(from components: DateComponents, now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        var calendar = calendar
+        if let timeZone = components.timeZone { calendar.timeZone = timeZone }
+
+        var day = DateComponents()
+        day.year = components.year
+        day.month = components.month
+        day.day = components.day
+        if day.month != nil, day.day != nil, day.year != nil {
+            return calendar.date(from: day).map { normalizedDueDate($0, calendar: calendar) }
+        }
+        if day.day == nil { day = DateComponents(weekday: components.weekday) }
+        guard day.day != nil || day.weekday != nil else {
+            // Only a time, such as "at 5 PM": that means today.
+            return components.hour == nil ? nil : normalizedDueDate(now, calendar: calendar)
+        }
+        // Start just before today so that today itself counts.
+        let start = calendar.startOfDay(for: now).addingTimeInterval(-1)
+        return calendar.nextDate(after: start, matching: day, matchingPolicy: .nextTime)
+            .map { normalizedDueDate($0, calendar: calendar) }
+    }
 }

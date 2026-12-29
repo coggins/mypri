@@ -43,6 +43,18 @@ final class DueDateTests: XCTestCase {
         XCTAssertEqual(normalized, date(2026, 12, 10, 12))
     }
 
+    func testDueDateFromSpokenComponents() {
+        let now = date(2026, 12, 14, 9) // a Monday
+        func due(_ c: DateComponents) -> Date? { PriorityItem.dueDate(from: c, now: now, calendar: calendar) }
+
+        XCTAssertEqual(due(DateComponents(year: 2026, month: 12, day: 18, hour: 17)), date(2026, 12, 18))
+        XCTAssertEqual(due(DateComponents(month: 3, day: 3)), date(2027, 3, 3))
+        XCTAssertEqual(due(DateComponents(weekday: 6)), date(2026, 12, 18))
+        XCTAssertEqual(due(DateComponents(weekday: 2)), date(2026, 12, 14))
+        XCTAssertEqual(due(DateComponents(hour: 17)), date(2026, 12, 14))
+        XCTAssertNil(due(DateComponents()))
+    }
+
     // MARK: - Reminder planning
 
     func testPlansThreeRemindersAtNineAM() {
