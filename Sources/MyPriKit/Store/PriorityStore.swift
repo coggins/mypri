@@ -8,6 +8,15 @@ import SwiftUI
 public final class PriorityStore: ObservableObject {
     @Published public var items: [PriorityItem] = []
 
+    /// True while the data file can't be read. Nothing is written to it
+    /// until it can be, and the store keeps trying.
+    @Published public private(set) var isFileUnavailable = false
+    /// True while there are changes that couldn't be saved for that reason.
+    @Published public private(set) var hasUnsavedChanges = false
+
+    static let retryInterval: TimeInterval = 15
+    private var retryWorkItem: DispatchWorkItem?
+
     /// Held for a whole read-merge-write of the data file, so a save here
     /// and a `PendingItemInbox` flush can't overwrite each other's changes.
     static let fileLock = NSLock()
@@ -32,17 +41,37 @@ public final class PriorityStore: ObservableObject {
     /// so an empty read doesn't wipe out what was just written).
     public func setIO(_ newIO: PriorityStoreIO, reload: Bool = true) {
         io = newIO
+        hasUnsavedChanges = false
+        setFileUnavailable(false)
         if reload {
             load()
         }
     }
 
     public func load() {
-        guard let data = io.read(), let decoded = Self.decode(data) else {
+        guard let decoded = readFile() else {
             items = []
             return
         }
         items = decoded
+    }
+
+    /// The items in the file, or nil if there aren't any to be had. Also
+    /// updates `isFileUnavailable`.
+    private func readFile() -> [PriorityItem]? {
+        let onDisk = io.read().flatMap(Self.decode)
+        setFileUnavailable(onDisk == nil && !io.canCreateFile)
+        return onDisk
+    }
+
+    private func setFileUnavailable(_ unavailable: Bool) {
+        if isFileUnavailable != unavailable { isFileUnavailable = unavailable }
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+        guard unavailable else { return }
+        let work = DispatchWorkItem { [weak self] in self?.refresh() }
+        retryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryInterval, execute: work)
     }
 
     /// Pulls in any changes written by another client (e.g. the other
@@ -53,8 +82,12 @@ public final class PriorityStore: ObservableObject {
     /// anytime, e.g. when the app returns to the foreground or the user
     /// taps a refresh button.
     public func refresh() {
-        guard let data = io.read(), let onDisk = Self.decode(data) else { return }
-        items = Self.merge(local: items, remote: onDisk)
+        if let onDisk = readFile() {
+            items = Self.merge(local: items, remote: onDisk)
+        }
+        if hasUnsavedChanges && !isFileUnavailable {
+            saveNow()
+        }
     }
 
     public func scheduleSave() {
@@ -73,17 +106,23 @@ public final class PriorityStore: ObservableObject {
     /// than one device writes to independently and asynchronously — without
     /// this, two devices editing around the same time would just overwrite
     /// each other's whole-file snapshot, silently dropping data.
+    ///
+    /// If the file exists but can't be read, nothing is written: our copy
+    /// may be missing items (it's empty if the file was unreadable at
+    /// launch), so writing it could wipe out the list. The changes stay in
+    /// memory and are saved once the file can be read again.
     public func saveNow() {
         Self.fileLock.lock()
         defer { Self.fileLock.unlock() }
 
-        let merged: [PriorityItem]
-        if let onDiskData = io.read(), let onDisk = Self.decode(onDiskData) {
-            merged = Self.merge(local: items, remote: onDisk)
-        } else {
-            merged = items
+        let onDisk = readFile()
+        guard !isFileUnavailable else {
+            hasUnsavedChanges = true
+            return
         }
+        let merged = onDisk.map { Self.merge(local: items, remote: $0) } ?? items
         items = merged
+        hasUnsavedChanges = false
 
         guard let data = Self.encode(merged) else { return }
         io.write(data)

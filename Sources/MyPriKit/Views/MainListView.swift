@@ -72,7 +72,14 @@ public struct MainListView: View {
                 header
                 Divider().overlay(Color.mpBorder)
 
-                if activeLevels.isEmpty && closedItems.isEmpty {
+                if store.isFileUnavailable {
+                    fileUnavailableNotice
+                }
+
+                if store.isFileUnavailable && visibleItems.isEmpty {
+                    // Not "No priorities yet": there may well be some.
+                    Spacer()
+                } else if activeLevels.isEmpty && closedItems.isEmpty {
                     emptyState
                 } else {
                     list
@@ -83,6 +90,23 @@ public struct MainListView: View {
             }
         }
         .frame(minWidth: 220)
+    }
+
+    private var fileUnavailableNotice: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+            Text(store.hasUnsavedChanges
+                ? "Can't read your data file. Your latest changes aren't saved yet, so keep MyPri open. Trying again…"
+                : "Can't read your data file, so items may be missing here. Trying again…")
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundColor(.mpDueSoon)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.mpDueSoon.opacity(0.12))
+        .accessibilityElement(children: .combine)
     }
 
     private var list: some View {
