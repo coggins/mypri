@@ -2,7 +2,7 @@ name: MyPriMobile
 options:
   bundleIdPrefix: com.coggins
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.4"
 packages:
   MyPriKit:
     path: ../
@@ -27,6 +27,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: MyPri
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait

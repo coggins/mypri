@@ -8,6 +8,19 @@ import SwiftUI
 public final class PriorityStore: ObservableObject {
     @Published public var items: [PriorityItem] = []
 
+    /// True while the data file can't be read. Nothing is written to it
+    /// until it can be, and the store keeps trying.
+    @Published public private(set) var isFileUnavailable = false
+    /// True while there are changes that couldn't be saved for that reason.
+    @Published public private(set) var hasUnsavedChanges = false
+
+    static let retryInterval: TimeInterval = 15
+    private var retryWorkItem: DispatchWorkItem?
+
+    /// Held for a whole read-merge-write of the data file, so a save here
+    /// and a `PendingItemInbox` flush can't overwrite each other's changes.
+    static let fileLock = NSLock()
+
     private var io: PriorityStoreIO
     private var saveWorkItem: DispatchWorkItem?
 
@@ -16,22 +29,49 @@ public final class PriorityStore: ObservableObject {
         load()
     }
 
+    /// Every distinct assignee name used across all (non-deleted) items,
+    /// sorted alphabetically — powers the "Assigned To" autocomplete in
+    /// `DetailView`.
+    public var allAssigneeNames: [String] {
+        Array(Set(items.filter { !$0.isDeleted }.flatMap(\.assignees))).sorted()
+    }
+
     /// Points the store at a new backing file, optionally reloading its
     /// contents (pass `reload: false` right after writing a brand-new file
     /// so an empty read doesn't wipe out what was just written).
     public func setIO(_ newIO: PriorityStoreIO, reload: Bool = true) {
         io = newIO
+        hasUnsavedChanges = false
+        setFileUnavailable(false)
         if reload {
             load()
         }
     }
 
     public func load() {
-        guard let data = io.read(), let decoded = Self.decode(data) else {
+        guard let decoded = readFile() else {
             items = []
             return
         }
         items = decoded
+    }
+
+    /// The items in the file, or nil if there aren't any to be had. Also
+    /// updates `isFileUnavailable`.
+    private func readFile() -> [PriorityItem]? {
+        let onDisk = io.read().flatMap(Self.decode)
+        setFileUnavailable(onDisk == nil && !io.canCreateFile)
+        return onDisk
+    }
+
+    private func setFileUnavailable(_ unavailable: Bool) {
+        if isFileUnavailable != unavailable { isFileUnavailable = unavailable }
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+        guard unavailable else { return }
+        let work = DispatchWorkItem { [weak self] in self?.refresh() }
+        retryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryInterval, execute: work)
     }
 
     /// Pulls in any changes written by another client (e.g. the other
@@ -42,8 +82,12 @@ public final class PriorityStore: ObservableObject {
     /// anytime, e.g. when the app returns to the foreground or the user
     /// taps a refresh button.
     public func refresh() {
-        guard let data = io.read(), let onDisk = Self.decode(data) else { return }
-        items = Self.merge(local: items, remote: onDisk)
+        if let onDisk = readFile() {
+            items = Self.merge(local: items, remote: onDisk)
+        }
+        if hasUnsavedChanges && !isFileUnavailable {
+            saveNow()
+        }
     }
 
     public func scheduleSave() {
@@ -62,14 +106,23 @@ public final class PriorityStore: ObservableObject {
     /// than one device writes to independently and asynchronously — without
     /// this, two devices editing around the same time would just overwrite
     /// each other's whole-file snapshot, silently dropping data.
+    ///
+    /// If the file exists but can't be read, nothing is written: our copy
+    /// may be missing items (it's empty if the file was unreadable at
+    /// launch), so writing it could wipe out the list. The changes stay in
+    /// memory and are saved once the file can be read again.
     public func saveNow() {
-        let merged: [PriorityItem]
-        if let onDiskData = io.read(), let onDisk = Self.decode(onDiskData) {
-            merged = Self.merge(local: items, remote: onDisk)
-        } else {
-            merged = items
+        Self.fileLock.lock()
+        defer { Self.fileLock.unlock() }
+
+        let onDisk = readFile()
+        guard !isFileUnavailable else {
+            hasUnsavedChanges = true
+            return
         }
+        let merged = onDisk.map { Self.merge(local: items, remote: $0) } ?? items
         items = merged
+        hasUnsavedChanges = false
 
         guard let data = Self.encode(merged) else { return }
         io.write(data)
@@ -97,7 +150,7 @@ public final class PriorityStore: ObservableObject {
         return Array(byId.values)
     }
 
-    private static func decode(_ data: Data) -> [PriorityItem]? {
+    public static func decode(_ data: Data) -> [PriorityItem]? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         do {
@@ -108,7 +161,7 @@ public final class PriorityStore: ObservableObject {
         }
     }
 
-    private static func encode(_ items: [PriorityItem]) -> Data? {
+    static func encode(_ items: [PriorityItem]) -> Data? {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -127,9 +180,20 @@ public final class PriorityStore: ObservableObject {
         var item = PriorityItem()
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         item.title = trimmed.isEmpty ? "New Priority" : trimmed
+        item.order = topOrder(for: item.priority)
         items.insert(item, at: 0)
         scheduleSave()
         return item.id
+    }
+
+    /// The order value that places an item above everything currently in
+    /// the given priority tier.
+    private func topOrder(for priority: PriorityLevel, excluding excludedId: UUID? = nil) -> Double {
+        let minExisting = items
+            .filter { $0.priority == priority && !$0.isDeleted && $0.id != excludedId }
+            .map(\.order)
+            .min()
+        return (minExisting ?? 0) - 1
     }
 
     /// Soft-delete: marks the item as deleted (tombstone) rather than
@@ -146,7 +210,20 @@ public final class PriorityStore: ObservableObject {
 
     public func setPriority(id: UUID, to priority: PriorityLevel) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        if items[idx].priority != priority {
+            items[idx].order = topOrder(for: priority, excluding: id)
+        }
         items[idx].priority = priority
+        items[idx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    /// Closes or reopens an item. Unlike `delete`, this is a fully
+    /// user-visible, reversible state — closed items stay findable in the
+    /// UI's collapsed "Closed" section rather than disappearing.
+    public func setClosed(id: UUID, closed: Bool) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].closedAt = closed ? Date() : nil
         items[idx].updatedAt = Date()
         scheduleSave()
     }
@@ -165,10 +242,37 @@ public final class PriorityStore: ObservableObject {
             set: { [weak self] newValue in
                 guard let self, let idx = self.index(of: id) else { return }
                 var updated = newValue
+                if updated.priority != self.items[idx].priority {
+                    updated.order = self.topOrder(for: updated.priority, excluding: id)
+                }
                 updated.updatedAt = Date()
                 self.items[idx] = updated
                 self.scheduleSave()
             }
         )
+    }
+
+    /// Reorders items within a single priority tier (drag-to-reorder).
+    /// `source`/`destination` follow `Array.move(fromOffsets:toOffset:)`
+    /// semantics over that tier's own items sorted by `order` — the same
+    /// array a `List` section for this tier would be displaying, so this is
+    /// meant to be called directly from a `.onMove` handler.
+    public func moveItems(priority: PriorityLevel, fromOffsets source: IndexSet, toOffset destination: Int) {
+        var group = items
+            .filter { $0.priority == priority && !$0.isDeleted }
+            .sorted { $0.order < $1.order }
+        group.move(fromOffsets: source, toOffset: destination)
+
+        var didChange = false
+        for (position, groupItem) in group.enumerated() {
+            let newOrder = Double(position)
+            guard groupItem.order != newOrder, let idx = index(of: groupItem.id) else { continue }
+            items[idx].order = newOrder
+            items[idx].updatedAt = Date()
+            didChange = true
+        }
+        if didChange {
+            scheduleSave()
+        }
     }
 }

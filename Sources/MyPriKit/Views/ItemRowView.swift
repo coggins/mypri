@@ -5,19 +5,43 @@ public struct ItemRowView: View {
     var onOpen: () -> Void
     var onDelete: () -> Void
     var onSetPriority: (PriorityLevel) -> Void
+    var onToggleClosed: () -> Void
 
     @State private var hovering = false
+    @State private var showDeleteConfirmation = false
 
     public init(
         item: PriorityItem,
         onOpen: @escaping () -> Void,
         onDelete: @escaping () -> Void,
-        onSetPriority: @escaping (PriorityLevel) -> Void
+        onSetPriority: @escaping (PriorityLevel) -> Void,
+        onToggleClosed: @escaping () -> Void
     ) {
         self.item = item
         self.onOpen = onOpen
         self.onDelete = onDelete
         self.onSetPriority = onSetPriority
+        self.onToggleClosed = onToggleClosed
+    }
+
+    /// Only open items get a due-date warning; a closed item is done.
+    private var dueStatus: DueStatus? {
+        item.isClosed ? nil : item.dueStatus()
+    }
+
+    private var attentionColor: Color? {
+        guard let dueStatus, dueStatus.needsAttention else { return nil }
+        return dueStatus.color
+    }
+
+    /// Due tomorrow, today or overdue: animate the row's edge. Faster on
+    /// the day itself and once it's past due.
+    private var glowPeriod: Double? {
+        switch dueStatus {
+        case .tomorrow: return 3.5
+        case .today, .overdue: return 2.2
+        default: return nil
+        }
     }
 
     private var trimmedNotes: String {
@@ -27,7 +51,7 @@ public struct ItemRowView: View {
     public var body: some View {
         HStack(alignment: .top, spacing: 0) {
             RoundedRectangle(cornerRadius: 3)
-                .fill(LinearGradient.mpAccent)
+                .fill(attentionColor.map { AnyShapeStyle($0) } ?? AnyShapeStyle(LinearGradient.mpAccent))
                 .frame(width: 4)
                 .padding(.vertical, 8)
                 .padding(.leading, 8)
@@ -39,6 +63,16 @@ public struct ItemRowView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.mpTextPrimary)
                         .lineLimit(2)
+                }
+                .padding(.trailing, 56)
+
+                if let dueDate = item.dueDate {
+                    if let dueStatus {
+                        DueDateChipView(status: dueStatus, dueDate: dueDate)
+                    } else {
+                        // Closed: keep the date for reference, without urgency.
+                        DueDateChipView(status: .upcoming(days: 0), dueDate: dueDate)
+                    }
                 }
 
                 if !item.assignees.isEmpty {
@@ -77,12 +111,23 @@ public struct ItemRowView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.mpBorder, lineWidth: 1)
+                .stroke(attentionColor?.opacity(0.55) ?? Color.mpBorder, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .onHover { hovering = $0 }
+        .overlay {
+            if let glowPeriod, let attentionColor {
+                UrgentGlowBorder(color: attentionColor, period: glowPeriod)
+            }
+        }
+        .launchPulse()
+        .opacity(item.isClosed ? 0.6 : 1)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
+        .onHover { hovering = $0 }
+        .overlay(alignment: .topTrailing) {
+            rowActionButtons
+                .padding(.top, 10)
+                .padding(.trailing, 10)
+        }
         .contextMenu {
             Button("Open Details") { onOpen() }
             Menu("Set Priority") {
@@ -99,7 +144,46 @@ public struct ItemRowView: View {
                 }
             }
             Divider()
+            Button(item.isClosed ? "Reopen" : "Close") { onToggleClosed() }
+            Divider()
+            Button("Delete", role: .destructive) { showDeleteConfirmation = true }
+        }
+        .confirmationDialog(
+            "Delete \"\(item.title.isEmpty ? "Untitled" : item.title)\"?",
+            isPresented: $showDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
             Button("Delete", role: .destructive) { onDelete() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This can't be undone.")
+        }
+    }
+
+    /// Small always-visible quick actions in the row's top-right corner —
+    /// same actions as the context menu, but discoverable without a
+    /// right-click/long-press, and usable identically by touch on iOS.
+    private var rowActionButtons: some View {
+        HStack(spacing: 14) {
+            Button {
+                onToggleClosed()
+            } label: {
+                Image(systemName: item.isClosed ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(.mpTextTertiary)
+            .help(item.isClosed ? "Reopen" : "Close")
+
+            Button {
+                showDeleteConfirmation = true
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(Color.red.opacity(0.75))
+            .help("Delete")
         }
     }
 }
