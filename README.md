@@ -77,7 +77,7 @@ swift run
   **File → Choose Data File Location…** to move it anywhere (e.g. a synced
   folder), or **Reveal Data File in Finder** to find it.
 
-On the Mac, ⌘F searches: in the workspace if it's in front, otherwise in the
+On the Mac, ⌘F or / searches: in the workspace if it's in front, otherwise in the
 side panel. Esc clears the search.
 
 ## Workspace and assistant (Mac)
