@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenuBar()
+        watchForSlash()
         createMainWindow()
         DueDateNotifier.shared.attach(to: store)
         NSApp.activate(ignoringOtherApps: true)
@@ -326,6 +327,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(windowMenuItem)
 
         NSApp.mainMenu = mainMenu
+    }
+
+    /// Lets / start a search too. It isn't a menu shortcut, as it also has to
+    /// work as an ordinary character.
+    private func watchForSlash() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.characters == "/",
+                  event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+                  self.slashSearches(in: event.window) else { return event }
+            self.findAction()
+            return nil
+        }
+    }
+
+    /// False while typing. An empty field in the side panel or workspace
+    /// doesn't count, as one often has the cursor without being clicked.
+    /// Sheets and file dialogs are windows of their own, so they're left alone.
+    private func slashSearches(in window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        let isList = window === mainWindow || window === workspaceWindow
+        guard isList || detailWindows.values.contains(where: { $0 === window }) else { return false }
+        guard let text = window.firstResponder as? NSText else { return true }
+        return isList && text.string.isEmpty
     }
 
     @objc private func closeWindowAction() { windowToClose?.performClose(nil) }
