@@ -26,6 +26,13 @@
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>MyPri</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>MyPri connects to AI models running on your network, if you set one up in the assistant.</string>
     <key>LSUIElement</key>
     <false/>
 </dict>

@@ -1,19 +1,38 @@
 import SwiftUI
 
+public extension Notification.Name {
+    /// Posted to put the cursor in the list's search field.
+    static let mpFocusListSearch = Notification.Name("MyPri.focusListSearch")
+}
+
 public struct MainListView: View {
     @ObservedObject var store: PriorityStore
     var onOpenItem: (UUID) -> Void
+    /// Shows a button that opens the workspace window, where there is one.
+    var onOpenWorkspace: (() -> Void)?
+    /// Shown at the end of the header, after the other buttons.
+    var headerAccessory: AnyView?
+
+    private static let fieldHeight: CGFloat = 30
 
     @State private var newTitle: String = ""
     @State private var searchText: String = ""
+    @FocusState private var isSearchFocused: Bool
     @State private var hiddenPriorities: Set<PriorityLevel> = []
     @State private var isReordering = false
     @State private var refreshSpin: Double = 0
     @State private var isClosedSectionExpanded = false
     @State private var selectedItemID: UUID?
 
-    public init(store: PriorityStore, onOpenItem: @escaping (UUID) -> Void) {
+    public init(
+        store: PriorityStore,
+        onOpenWorkspace: (() -> Void)? = nil,
+        headerAccessory: AnyView? = nil,
+        onOpenItem: @escaping (UUID) -> Void
+    ) {
         self.store = store
+        self.onOpenWorkspace = onOpenWorkspace
+        self.headerAccessory = headerAccessory
         self.onOpenItem = onOpenItem
     }
 
@@ -73,7 +92,7 @@ public struct MainListView: View {
                 Divider().overlay(Color.mpBorder)
 
                 if store.isFileUnavailable {
-                    fileUnavailableNotice
+                    FileUnavailableNotice(hasUnsavedChanges: store.hasUnsavedChanges)
                 }
 
                 if store.isFileUnavailable && visibleItems.isEmpty {
@@ -90,23 +109,6 @@ public struct MainListView: View {
             }
         }
         .frame(minWidth: 220)
-    }
-
-    private var fileUnavailableNotice: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-            Text(store.hasUnsavedChanges
-                ? "Can't read your data file. Your latest changes aren't saved yet, so keep MyPri open. Trying again…"
-                : "Can't read your data file, so items may be missing here. Trying again…")
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundColor(.mpDueSoon)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.mpDueSoon.opacity(0.12))
-        .accessibilityElement(children: .combine)
     }
 
     private var list: some View {
@@ -223,7 +225,9 @@ public struct MainListView: View {
                 Text("Priorities")
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundColor(.mpTextPrimary)
-                Spacer()
+                    .fixedSize()
+                searchField
+                    .padding(.horizontal, 4)
 
                 #if os(iOS)
                 Button {
@@ -244,6 +248,17 @@ public struct MainListView: View {
                 .help(isReordering ? "Done reordering" : "Reorder priorities")
                 #endif
 
+                if let onOpenWorkspace {
+                    Button(action: onOpenWorkspace) {
+                        Image(systemName: "rectangle.split.3x1")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(LinearGradient.mpAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open Workspace (⇧⌘W)")
+                    .accessibilityLabel("Open Workspace")
+                }
+
                 Button {
                     store.refresh()
                     withAnimation(.easeInOut(duration: 0.5)) { refreshSpin += 360 }
@@ -255,13 +270,15 @@ public struct MainListView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Refresh from file")
+
+                headerAccessory
             }
 
             HStack(spacing: 8) {
                 TextField("New priority title", text: $newTitle)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                    .frame(height: Self.fieldHeight)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.mpSurface))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.mpBorder, lineWidth: 1))
                     .font(.system(size: 12))
@@ -276,33 +293,45 @@ public struct MainListView: View {
                 .buttonStyle(.plain)
                 .help("Add Priority")
             }
-
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundColor(.mpTextTertiary)
-                TextField("Search", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundColor(.mpTextPrimary)
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundColor(.mpTextTertiary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.mpSurface))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.mpBorder, lineWidth: 1))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundColor(.mpTextTertiary)
+            TextField("Search", text: $searchText)
+                .focused($isSearchFocused)
+                .onReceive(NotificationCenter.default.publisher(for: .mpFocusListSearch)) { _ in isSearchFocused = true }
+                #if os(macOS)
+                // Esc clears the search, or leaves the field if it's empty.
+                .onExitCommand {
+                    if searchText.isEmpty { isSearchFocused = false } else { searchText = "" }
+                }
+                #endif
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundColor(.mpTextPrimary)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(.mpTextTertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 8)
+        // Fixed, so the header doesn't shift as typing starts.
+        .frame(height: Self.fieldHeight)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.mpSurface))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.mpBorder, lineWidth: 1))
     }
 
     private func addAndOpen() {

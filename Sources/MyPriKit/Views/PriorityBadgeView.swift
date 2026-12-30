@@ -13,6 +13,7 @@ public struct PriorityBadgeView: View {
         Text(priority.label)
             .font(.system(size: compact ? 10 : 11, weight: .bold, design: .rounded))
             .foregroundColor(priority.color)
+            .fixedSize()
             .padding(.horizontal, compact ? 7 : 9)
             .padding(.vertical, compact ? 2 : 3)
             .background(

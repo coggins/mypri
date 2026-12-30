@@ -176,8 +176,8 @@ public final class PriorityStore: ObservableObject {
     // MARK: - Mutations
 
     @discardableResult
-    public func addItem(title: String = "New Priority") -> UUID {
-        var item = PriorityItem()
+    public func addItem(title: String = "New Priority", priority: PriorityLevel = .p2) -> UUID {
+        var item = PriorityItem(priority: priority)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         item.title = trimmed.isEmpty ? "New Priority" : trimmed
         item.order = topOrder(for: item.priority)
@@ -258,15 +258,57 @@ public final class PriorityStore: ObservableObject {
     /// array a `List` section for this tier would be displaying, so this is
     /// meant to be called directly from a `.onMove` handler.
     public func moveItems(priority: PriorityLevel, fromOffsets source: IndexSet, toOffset destination: Int) {
-        var group = items
-            .filter { $0.priority == priority && !$0.isDeleted }
-            .sorted { $0.order < $1.order }
+        var group = openItems(in: priority)
         group.move(fromOffsets: source, toOffset: destination)
+        renumber(group)
+    }
 
+    /// The open items of a tier in the order they're displayed. Closed items
+    /// are listed separately, so they don't count towards positions here.
+    public func openItems(in priority: PriorityLevel) -> [PriorityItem] {
+        items
+            .filter { $0.priority == priority && !$0.isDeleted && !$0.isClosed }
+            .sorted { $0.order < $1.order }
+    }
+
+    /// Moves an item into a tier, just above `targetID`, or to the end of
+    /// the tier if that's nil or not in it. Used for dragging between and
+    /// within the workspace's columns. A closed item is reopened.
+    public func move(id: UUID, to priority: PriorityLevel, before targetID: UUID?) {
+        guard id != targetID, let idx = index(of: id), !items[idx].isDeleted else { return }
+        if items[idx].priority != priority || items[idx].isClosed {
+            items[idx].priority = priority
+            items[idx].closedAt = nil
+            items[idx].updatedAt = Date()
+            scheduleSave()
+        }
+        var group = openItems(in: priority).filter { $0.id != id }
+        let position = targetID.flatMap { target in group.firstIndex { $0.id == target } } ?? group.count
+        group.insert(items[idx], at: position)
+        renumber(group)
+    }
+
+    /// Puts the given open items first in a tier, in this order, moving in
+    /// any that are in another tier. The tier's other items keep their order
+    /// after them.
+    public func setOrder(in priority: PriorityLevel, ids: [UUID]) {
+        for id in ids {
+            guard let idx = index(of: id), !items[idx].isDeleted, !items[idx].isClosed,
+                  items[idx].priority != priority else { continue }
+            items[idx].priority = priority
+            items[idx].updatedAt = Date()
+            scheduleSave()
+        }
+        let current = openItems(in: priority)
+        let listed = ids.compactMap { id in current.first { $0.id == id } }
+        renumber(listed + current.filter { !ids.contains($0.id) })
+    }
+
+    private func renumber(_ group: [PriorityItem]) {
         var didChange = false
         for (position, groupItem) in group.enumerated() {
             let newOrder = Double(position)
-            guard groupItem.order != newOrder, let idx = index(of: groupItem.id) else { continue }
+            guard let idx = index(of: groupItem.id), items[idx].order != newOrder else { continue }
             items[idx].order = newOrder
             items[idx].updatedAt = Date()
             didChange = true
