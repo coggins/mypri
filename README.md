@@ -77,6 +77,29 @@ swift run
   **File → Choose Data File Location…** to move it anywhere (e.g. a synced
   folder), or **Reveal Data File in Finder** to find it.
 
+On the Mac, ⌘F searches: in the workspace if it's in front, otherwise in the
+side panel. Esc clears the search.
+
+## Workspace and assistant (Mac)
+
+Window ▸ Open Workspace (⇧⌘W), or the columns button in the side panel, opens
+a large window with one to three priority columns; ⌘W closes it. Drag items between columns
+to change their priority, or within one to reorder them. Closed items are in a
+collapsed section along the bottom.
+
+The assistant on the right works with Claude, ChatGPT, Gemini, local models
+(Ollama, LM Studio and similar) and LLM gateways that use the OpenAI or
+Anthropic request format. Set it up with the gear button. API keys are stored
+in the macOS keychain. Each message sends the open priorities, and those closed
+in the last 30 days, to the chosen service. The assistant only suggests
+changes; nothing changes until you click Apply.
+
+Items the assistant talks about are highlighted in the workspace. Sets that
+belong together, such as duplicates, each get their own color and label.
+
+The code is in `Sources/MyPriKit/Assistant` (connections, prompt, changes) and
+`Sources/MyPri/Workspace` (views).
+
 ## Regenerating the app icon
 
 The icon (a Sword of Damocles — a blade hanging by a thread, matching the

@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var detailWindows: [UUID: NSWindow] = [:]
     var detailWindowSubscriptions: [UUID: AnyCancellable] = [:]
 
+    private var workspaceWindow: NSWindow?
+    /// Kept here so the conversation survives closing the workspace.
+    private lazy var assistant = AssistantSession(store: store)
+
     private let dockSideKey = "MyPri.dockSide"
     private let keepOnTopKey = "MyPri.keepOnTop"
     private var pinButton: NSButton?
@@ -99,9 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setFrame(initialFrame, display: true)
         addPinButton(to: window)
 
-        let content = MainListView(store: store) { [weak self] id in
-            self?.openDetailWindow(for: id)
-        }
+        let content = MainListView(
+            store: store,
+            onOpenWorkspace: { [weak self] in self?.openWorkspace() },
+            onOpenItem: { [weak self] id in self?.openDetailWindow(for: id) }
+        )
         window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         window.makeKeyAndOrderFront(nil)
@@ -166,6 +172,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.toolTip = keepOnTop
             ? "Keeping MyPri on top of other windows. Click to let it go behind them. (⌥⌘T)"
             : "MyPri can go behind other windows. Click to keep it on top. (⌥⌘T)"
+    }
+
+    // MARK: - Workspace
+
+    /// The large window for organizing priorities. It never floats, so it
+    /// can go behind other apps even while the side panel is kept on top.
+    @objc func openWorkspace() {
+        if let workspaceWindow {
+            workspaceWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "MyPri Workspace"
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        window.minSize = NSSize(width: 1000, height: 740)
+        window.backgroundColor = NSColor(Color.mpBackground)
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.contentView = NSHostingView(rootView: WorkspaceView(store: store, assistant: assistant))
+        window.delegate = self
+        window.center()
+        // Reopens where it was last left.
+        window.setFrameAutosaveName("MyPri.workspace")
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        workspaceWindow = window
     }
 
     // MARK: - Detail windows
@@ -253,6 +292,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        let findItem = NSMenuItem(title: "Find", action: #selector(findAction), keyEquivalent: "f")
+        findItem.target = self
+        editMenu.addItem(findItem)
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
@@ -260,6 +303,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(.separator())
+        let workspaceItem = NSMenuItem(title: "Open Workspace", action: #selector(openWorkspace), keyEquivalent: "w")
+        workspaceItem.keyEquivalentModifierMask = [.command, .shift]
+        workspaceItem.target = self
+        windowMenu.addItem(workspaceItem)
+        let closeItem = NSMenuItem(title: "Close", action: #selector(closeWindowAction), keyEquivalent: "w")
+        closeItem.target = self
+        windowMenu.addItem(closeItem)
         windowMenu.addItem(.separator())
         let dockLeft = NSMenuItem(title: "Dock Left", action: #selector(dockLeftAction), keyEquivalent: "")
         let dockRight = NSMenuItem(title: "Dock Right", action: #selector(dockRightAction), keyEquivalent: "")
@@ -275,6 +326,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(windowMenuItem)
 
         NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func closeWindowAction() { windowToClose?.performClose(nil) }
+
+    /// What ⌘W closes: the item window in front, or else the workspace. The
+    /// side panel stays, as it's the app's home. Nil while the workspace is
+    /// showing a sheet, which has its own way out.
+    private var windowToClose: NSWindow? {
+        if let key = NSApp.keyWindow, detailWindows.values.contains(where: { $0 === key }) { return key }
+        return workspaceWindow?.attachedSheet == nil ? workspaceWindow : nil
+    }
+
+    /// Searches in the workspace if it's in front, or else in the side panel.
+    @objc private func findAction() {
+        if let workspaceWindow, workspaceWindow.isKeyWindow {
+            NotificationCenter.default.post(name: .focusWorkspaceSearch, object: nil)
+        } else {
+            mainWindow?.makeKeyAndOrderFront(nil)
+            NotificationCenter.default.post(name: .mpFocusListSearch, object: nil)
+        }
     }
 
     @objc private func newPriority() { store.addItem() }
@@ -295,6 +366,14 @@ extension AppDelegate: NSMenuItemValidation {
         if menuItem.action == #selector(toggleKeepOnTopAction) {
             menuItem.state = keepOnTop ? .on : .off
         }
+        if menuItem.action == #selector(closeWindowAction) {
+            menuItem.title = windowToClose != nil && windowToClose === workspaceWindow ? "Close Workspace" : "Close"
+            return windowToClose != nil
+        }
+        // Not while the workspace is showing a sheet over its search field.
+        if menuItem.action == #selector(findAction), let sheet = workspaceWindow?.attachedSheet {
+            return !sheet.isKeyWindow
+        }
         return true
     }
 }
@@ -309,6 +388,10 @@ extension AppDelegate: NSWindowDelegate {
         }
         if window === mainWindow {
             store.saveNow()
+        }
+        if window === workspaceWindow {
+            store.saveNow()
+            workspaceWindow = nil
         }
     }
 }
